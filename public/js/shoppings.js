@@ -254,3 +254,13 @@ export async function getShoppings(ownerId, masterListId) {
   const snapshot = await getDocs(query(shoppingsColRef(ownerId, masterListId), orderBy('createdAt', 'desc')));
   return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
+
+/**
+ * Lee (one-shot, sin suscripción) los items de una compra concreta, para el
+ * historial en modo lectura.
+ * @returns {Promise<Array>}
+ */
+export async function getShoppingItems(ownerId, masterListId, shoppingId) {
+  const snapshot = await getDocs(query(shoppingItemsRef(ownerId, masterListId, shoppingId), orderBy('addedAt', 'asc')));
+  return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
