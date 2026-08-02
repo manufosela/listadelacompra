@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   normalizeProductName,
   calculateSimilarity,
+  findMatches,
+  findExactMatch,
 } from '../../public/js/product-matching.js';
 
 describe('normalizeProductName', () => {
@@ -64,5 +66,56 @@ describe('calculateSimilarity', () => {
 
   it('ignora acentos al comparar', () => {
     expect(calculateSimilarity('melón', 'melon')).toBe(1);
+  });
+});
+
+describe('findMatches', () => {
+  const items = [
+    { id: '1', name: 'Plátano' },
+    { id: '2', name: 'Leche entera' },
+    { id: '3', name: 'Pan de molde' },
+    { id: '4', name: 'Manzana' }
+  ];
+
+  it('encuentra por nombre ignorando acentos', () => {
+    // "platano" (sin acento) debe encontrar "Plátano"
+    expect(findMatches('platano', items).map((i) => i.id)).toContain('1');
+  });
+
+  it('ordena por similitud descendente', () => {
+    const res = findMatches('leche', items);
+    expect(res[0].id).toBe('2');
+  });
+
+  it('respeta el umbral y devuelve [] si no llega', () => {
+    expect(findMatches('zzz', items)).toEqual([]);
+    expect(findMatches('a', items)).toEqual([]); // menos de 2 chars
+  });
+
+  it('tolera entradas no válidas', () => {
+    expect(findMatches('leche', null)).toEqual([]);
+    expect(findMatches('', items)).toEqual([]);
+  });
+});
+
+describe('findExactMatch', () => {
+  const items = [
+    { id: '1', name: 'Plátano' },
+    { id: '2', name: 'Leche entera' }
+  ];
+
+  it('coincide exactamente ignorando acentos/mayúsculas/espacios', () => {
+    expect(findExactMatch('  platano ', items)?.id).toBe('1');
+    expect(findExactMatch('LECHE ENTERA', items)?.id).toBe('2');
+  });
+
+  it('devuelve null si no hay coincidencia exacta (solo parcial)', () => {
+    expect(findExactMatch('leche', items)).toBeNull(); // "leche" != "leche entera"
+    expect(findExactMatch('platanos', items)).toBeNull();
+  });
+
+  it('tolera entradas no válidas', () => {
+    expect(findExactMatch('', items)).toBeNull();
+    expect(findExactMatch('leche', null)).toBeNull();
   });
 });
