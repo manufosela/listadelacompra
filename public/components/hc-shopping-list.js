@@ -32,9 +32,11 @@ import {
   subscribeToShoppingItems,
   setShoppingItemStatus,
   removeProductFromShopping,
-  updateShoppingItem
+  updateShoppingItem,
+  getShoppings,
+  getShoppingItems
 } from '/js/shoppings.js';
-import { computeShoppingCounts } from '/js/shoppings-utils.js';
+import { computeShoppingCounts, partitionShoppings } from '/js/shoppings-utils.js';
 import { findMatches, findExactMatch } from '/js/product-matching.js';
 import { updateList } from '/js/lists.js';
 import './hc-list-item.js';
@@ -55,6 +57,11 @@ export class HcShoppingList extends LitElement {
     _activeShoppingId: { type: String, state: true },
     _shoppingShowBought: { type: Boolean, state: true },
     _shoppingShowPending: { type: Boolean, state: true },
+    _historyView: { type: Boolean, state: true },
+    _history: { type: Object, state: true },
+    _historyLoading: { type: Boolean, state: true },
+    _historyDetail: { type: Object, state: true },
+    _historyDetailItems: { type: Array, state: true },
     readonly: { type: Boolean, attribute: 'readonly' }, // Lista cerrada = solo lectura
     items: { type: Array, state: true },
     members: { type: Array, state: true },
@@ -988,6 +995,61 @@ export class HcShoppingList extends LitElement {
       display: flex;
       gap: 0.5rem;
       margin: 0 0 0.75rem;
+    }
+
+    .shopping-actions {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.5rem;
+    }
+
+    /* Historial de compras */
+    .history-section {
+      margin: 0.75rem 0 0.35rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--color-text-secondary, #7a6e6a);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .history-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      width: 100%;
+      padding: 0.7rem 0.75rem;
+      margin-bottom: 0.4rem;
+      border: 1px solid var(--color-border, #eadfd9);
+      border-radius: 0.5rem;
+      background: var(--color-bg, #fffbf8);
+      color: var(--color-text, #3a302c);
+      cursor: pointer;
+      font-size: 0.95rem;
+      text-align: left;
+    }
+
+    .history-row.is-active {
+      border-color: var(--color-primary, #e07b5c);
+      background: var(--color-primary-bg, rgba(224, 123, 92, 0.1));
+    }
+
+    .history-row-name { flex: 1; }
+
+    .history-row-badge {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #fff;
+      background: var(--color-primary, #e07b5c);
+      padding: 0.1rem 0.5rem;
+      border-radius: 999px;
+    }
+
+    .history-status {
+      min-width: 1.4rem;
+      text-align: center;
     }
 
     /* Toggle de activar/desactivar modo recurrente (catálogo + compras) */
@@ -2024,6 +2086,11 @@ export class HcShoppingList extends LitElement {
     this._activeShoppingId = null;
     this._shoppingShowBought = true;
     this._shoppingShowPending = true;
+    this._historyView = false;
+    this._history = { active: null, history: [] };
+    this._historyLoading = false;
+    this._historyDetail = null;
+    this._historyDetailItems = [];
     this._shoppingItems = [];
     this._shoppingLoading = false;
     this._shoppingId = null;
@@ -4123,9 +4190,14 @@ export class HcShoppingList extends LitElement {
               title="Mostrar u ocultar lo ya comprado">✓ Comprados</button>
           </div>
         ` : ''}
-        <button class="control-btn control-btn-action" @click=${this._startNewShopping}>
-          🆕 Nueva compra
-        </button>
+        <div class="shopping-actions">
+          <button class="control-btn control-btn-action" @click=${this._startNewShopping}>
+            🆕 Nueva compra
+          </button>
+          <button class="control-btn" @click=${this._openHistory}>
+            📅 Historial
+          </button>
+        </div>
         ${this._shoppingLoading ? html`<div class="loading">Cargando…</div>`
           : items.length === 0 ? html`
             <div class="empty-state">
@@ -4166,9 +4238,119 @@ export class HcShoppingList extends LitElement {
     `;
   }
 
+  // ============================================
+  // HISTORIAL DE COMPRAS (lectura)
+  // ============================================
+
+  async _openHistory() {
+    if (!this.userId || !this.listId) return;
+    this._historyView = true;
+    this._historyDetail = null;
+    this._historyDetailItems = [];
+    this._historyLoading = true;
+    try {
+      const all = await getShoppings(this.userId, this.listId);
+      this._history = partitionShoppings(all);
+    } catch (error) {
+      console.error('Error cargando el historial:', error);
+      this._history = { active: null, history: [] };
+    }
+    this._historyLoading = false;
+  }
+
+  _closeHistory() {
+    this._historyView = false;
+    this._historyDetail = null;
+    this._historyDetailItems = [];
+  }
+
+  async _openHistoryDetail(shopping) {
+    this._historyDetail = shopping;
+    this._historyDetailItems = [];
+    this._historyLoading = true;
+    try {
+      this._historyDetailItems = await getShoppingItems(this.userId, this.listId, shopping.id);
+    } catch (error) {
+      console.error('Error cargando la compra del historial:', error);
+    }
+    this._historyLoading = false;
+  }
+
+  _closeHistoryDetail() {
+    this._historyDetail = null;
+    this._historyDetailItems = [];
+  }
+
+  _renderHistoryView() {
+    // Detalle de una compra concreta (solo lectura)
+    if (this._historyDetail) {
+      const items = this._historyDetailItems || [];
+      const counts = computeShoppingCounts(items);
+      return html`
+        <div class="shopping-view">
+          <div class="shopping-header">
+            <button class="control-btn" @click=${this._closeHistoryDetail}>← Historial</button>
+            <span class="shopping-title">🧾 ${this._historyDetail.name || 'Compra'}</span>
+          </div>
+          <div class="shopping-summary">
+            ${counts.total} productos · ${counts.bought} comprados${counts.notFound ? ` · ${counts.notFound} no había` : ''}
+          </div>
+          ${this._historyLoading ? html`<div class="loading">Cargando…</div>`
+            : items.length === 0 ? html`<div class="empty-state"><p>Esta compra no tiene productos.</p></div>`
+            : html`
+              <div class="shopping-items">
+                ${items.map(item => html`
+                  <div class="shopping-item status-${item.status || 'pending'}">
+                    <span class="history-status" title="${item.status === 'bought' ? 'Comprado' : item.status === 'not_found' ? 'No había' : 'Pendiente'}">
+                      ${item.status === 'bought' ? '✓' : item.status === 'not_found' ? '🚫' : '○'}
+                    </span>
+                    <span class="shopping-item-name">${item.name}</span>
+                    <span class="shopping-item-qty">${item.quantity} ${item.unit}</span>
+                  </div>
+                `)}
+              </div>`}
+        </div>
+      `;
+    }
+
+    // Lista del historial (compra activa + anteriores)
+    const active = this._history?.active || null;
+    const history = this._history?.history || [];
+    return html`
+      <div class="shopping-view">
+        <div class="shopping-header">
+          <button class="control-btn" @click=${this._closeHistory}>← Catálogo</button>
+          <span class="shopping-title">📅 Historial de compras</span>
+        </div>
+        ${this._historyLoading ? html`<div class="loading">Cargando…</div>` : html`
+          ${active ? html`
+            <div class="history-section">Compra actual</div>
+            <button class="history-row is-active" @click=${() => this._openHistoryDetail(active)}>
+              <span class="history-row-name">🛒 ${active.name || 'Compra'}</span>
+              <span class="history-row-badge">activa</span>
+            </button>
+          ` : ''}
+          ${history.length > 0 ? html`
+            <div class="history-section">Anteriores</div>
+            ${history.map(s => html`
+              <button class="history-row" @click=${() => this._openHistoryDetail(s)}>
+                <span class="history-row-name">🧾 ${s.name || 'Compra'}</span>
+              </button>
+            `)}
+          ` : (active ? '' : html`<div class="empty-state"><p>Todavía no hay compras registradas.</p></div>`)}
+        `}
+      </div>
+    `;
+  }
+
   render() {
     if (this.loading) {
       return html`<div class="loading">Cargando items...</div>`;
+    }
+
+    // Historial de compras (lectura)
+    if (this._historyView) {
+      return this._renderHistoryView();
     }
 
     // Vista aislada de la "compra de hoy"
