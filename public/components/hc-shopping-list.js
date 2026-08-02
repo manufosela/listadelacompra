@@ -52,6 +52,8 @@ export class HcShoppingList extends LitElement {
     _listName: { type: String, state: true },
     _isRecurring: { type: Boolean, state: true },
     _activeShoppingId: { type: String, state: true },
+    _shoppingShowBought: { type: Boolean, state: true },
+    _shoppingShowPending: { type: Boolean, state: true },
     readonly: { type: Boolean, attribute: 'readonly' }, // Lista cerrada = solo lectura
     items: { type: Array, state: true },
     members: { type: Array, state: true },
@@ -209,17 +211,24 @@ export class HcShoppingList extends LitElement {
       background: var(--color-bg, #fffbf8);
     }
 
+    .shopping-item.status-bought {
+      background: var(--color-success-bg, rgba(107, 190, 134, 0.12));
+      border-color: var(--color-success, #6bbe86);
+    }
+
     .shopping-item.status-bought .shopping-item-name {
       text-decoration: line-through;
-      opacity: 0.6;
+      opacity: 0.7;
     }
 
     .shopping-item.status-not_found {
-      opacity: 0.6;
+      background: var(--color-danger-bg, rgba(217, 107, 107, 0.12));
+      border-color: var(--color-danger, #d96b6b);
     }
 
     .shopping-item.status-not_found .shopping-item-name {
       text-decoration: line-through dotted;
+      opacity: 0.7;
     }
 
     .shopping-item-name { flex: 1; }
@@ -262,16 +271,27 @@ export class HcShoppingList extends LitElement {
       border: 1px solid var(--color-border, #eadfd9);
       border-radius: 8px;
       background: var(--color-bg, #fffbf8);
+      color: var(--color-text, #3a302c);
       cursor: pointer;
       font-size: 0.95rem;
     }
 
-    .s-btn.active {
-      background: var(--color-primary-bg, #fbeae4);
-      border-color: var(--color-primary, #e07b5c);
+    .s-btn-bought.active {
+      background: var(--color-success, #6bbe86);
+      border-color: var(--color-success, #6bbe86);
+      color: #fff;
     }
 
-    .s-btn.danger:hover { background: #fde2e0; }
+    .s-btn-notfound.active {
+      background: var(--color-warning, #e8ac4e);
+      border-color: var(--color-warning, #e8ac4e);
+      color: #fff;
+    }
+
+    .s-btn.danger:hover {
+      background: var(--color-danger-bg, rgba(217, 107, 107, 0.12));
+      border-color: var(--color-danger, #d96b6b);
+    }
 
     .mode-btn {
       flex: 1;
@@ -952,13 +972,21 @@ export class HcShoppingList extends LitElement {
       color: #fff;
     }
 
-    /* Producto del catálogo que ya está en la compra activa: fill de izq→dcha */
+    /* Producto del catálogo que ya está en la compra activa: destacado claro */
     .items-table tr.in-shopping td {
-      background: linear-gradient(to right, color-mix(in srgb, var(--color-primary, #e07b5c) 20%, transparent), transparent 75%);
+      background: linear-gradient(to right, color-mix(in srgb, var(--color-primary, #e07b5c) 38%, transparent), color-mix(in srgb, var(--color-primary, #e07b5c) 6%, transparent) 85%);
     }
 
     .items-table tr.in-shopping td:first-child {
-      box-shadow: inset 3px 0 0 var(--color-primary, #e07b5c);
+      box-shadow: inset 4px 0 0 var(--color-primary, #e07b5c);
+      font-weight: 600;
+    }
+
+    /* Filtros dentro de la vista de compra (comprados / pendientes) */
+    .shopping-filters {
+      display: flex;
+      gap: 0.5rem;
+      margin: 0 0 0.75rem;
     }
 
     /* Toggle de activar/desactivar modo recurrente (catálogo + compras) */
@@ -1993,6 +2021,8 @@ export class HcShoppingList extends LitElement {
     this._shoppingView = false;
     this._isRecurring = false;
     this._activeShoppingId = null;
+    this._shoppingShowBought = true;
+    this._shoppingShowPending = true;
     this._shoppingItems = [];
     this._shoppingLoading = false;
     this._shoppingId = null;
@@ -4049,6 +4079,8 @@ export class HcShoppingList extends LitElement {
   _renderShoppingView() {
     const items = this._shoppingItems || [];
     const counts = computeShoppingCounts(items);
+    const visibleItems = items.filter((it) =>
+      (it.status === 'bought') ? this._shoppingShowBought : this._shoppingShowPending);
     return html`
       <div class="shopping-view">
         <div class="shopping-header">
@@ -4058,6 +4090,16 @@ export class HcShoppingList extends LitElement {
         <div class="shopping-summary">
           ${counts.total} productos · ${counts.bought} comprados${counts.notFound ? ` · ${counts.notFound} no había` : ''}
         </div>
+        ${items.length > 0 ? html`
+          <div class="shopping-filters">
+            <button class="control-btn ${this._shoppingShowPending ? 'active' : ''}"
+              @click=${() => this._shoppingShowPending = !this._shoppingShowPending}
+              title="Mostrar u ocultar lo que falta por comprar">○ Pendientes</button>
+            <button class="control-btn ${this._shoppingShowBought ? 'active' : ''}"
+              @click=${() => this._shoppingShowBought = !this._shoppingShowBought}
+              title="Mostrar u ocultar lo ya comprado">✓ Comprados</button>
+          </div>
+        ` : ''}
         <button class="control-btn control-btn-action" @click=${this._startNewShopping}>
           🆕 Nueva compra
         </button>
@@ -4067,9 +4109,13 @@ export class HcShoppingList extends LitElement {
               <p>La compra está vacía.</p>
               <p>Vuelve al catálogo y añade productos con el botón +.</p>
             </div>`
+          : visibleItems.length === 0 ? html`
+            <div class="empty-state">
+              <p>Nada que mostrar con los filtros actuales.</p>
+            </div>`
           : html`
             <div class="shopping-items">
-              ${items.map(item => html`
+              ${visibleItems.map(item => html`
                 <div class="shopping-item status-${item.status || 'pending'}">
                   <span class="shopping-item-name">${item.name}</span>
                   <div class="shopping-item-qty-edit">
@@ -4083,9 +4129,9 @@ export class HcShoppingList extends LitElement {
                       title="Unidad">
                   </div>
                   <div class="shopping-item-actions">
-                    <button class="s-btn ${item.status === 'bought' ? 'active' : ''}" title="Comprado"
+                    <button class="s-btn s-btn-bought ${item.status === 'bought' ? 'active' : ''}" title="Comprado"
                       @click=${() => this._setShoppingStatus(item.id, item.status === 'bought' ? 'pending' : 'bought')}>✓</button>
-                    <button class="s-btn ${item.status === 'not_found' ? 'active' : ''}" title="No había"
+                    <button class="s-btn s-btn-notfound ${item.status === 'not_found' ? 'active' : ''}" title="No había"
                       @click=${() => this._setShoppingStatus(item.id, item.status === 'not_found' ? 'pending' : 'not_found')}>🚫</button>
                     <button class="s-btn danger" title="Quitar de la compra"
                       @click=${() => this._removeFromShopping(item.id)}>✕</button>
@@ -4252,28 +4298,30 @@ export class HcShoppingList extends LitElement {
           📁 Agrupar
         </button>
         ${this.mode === 'shopping' ? html`
-          <button
-            class="control-btn ${this.showUnchecked ? 'active' : ''}"
-            @click=${() => this.showUnchecked = !this.showUnchecked}
-            title="Mostrar u ocultar los productos sin marcar"
-          >
-            ○ Sin marcar
-          </button>
-          <button
-            class="control-btn ${this.showChecked ? 'active' : ''}"
-            @click=${() => this.showChecked = !this.showChecked}
-            title="Mostrar u ocultar los productos marcados"
-          >
-            ✓ Marcados
-          </button>
-          ${this.items.length > 0 ? html`
+          ${!this._isRecurring ? html`
             <button
-              class="control-btn control-btn-action"
-              @click=${this._toggleAllItems}
-              title="${this._checkedCount === this.items.length ? 'Desmarcar toda la lista' : 'Marcar toda la lista'}"
+              class="control-btn ${this.showUnchecked ? 'active' : ''}"
+              @click=${() => this.showUnchecked = !this.showUnchecked}
+              title="Mostrar u ocultar los productos sin marcar"
             >
-              ${this._checkedCount === this.items.length ? '↺ Desmarcar todos' : '✓ Marcar todos'}
+              ○ Sin marcar
             </button>
+            <button
+              class="control-btn ${this.showChecked ? 'active' : ''}"
+              @click=${() => this.showChecked = !this.showChecked}
+              title="Mostrar u ocultar los productos marcados"
+            >
+              ✓ Marcados
+            </button>
+            ${this.items.length > 0 ? html`
+              <button
+                class="control-btn control-btn-action"
+                @click=${this._toggleAllItems}
+                title="${this._checkedCount === this.items.length ? 'Desmarcar toda la lista' : 'Marcar toda la lista'}"
+              >
+                ${this._checkedCount === this.items.length ? '↺ Desmarcar todos' : '✓ Marcar todos'}
+              </button>
+            ` : ''}
           ` : ''}
           ${this.members.length > 0 ? html`
             <select
