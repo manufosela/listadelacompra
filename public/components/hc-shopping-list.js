@@ -35,6 +35,7 @@ import {
   updateShoppingItem
 } from '/js/shoppings.js';
 import { computeShoppingCounts } from '/js/shoppings-utils.js';
+import { findMatches, findExactMatch } from '/js/product-matching.js';
 import { updateList } from '/js/lists.js';
 import './hc-list-item.js';
 import './hc-ticket-scanner.js';
@@ -3121,20 +3122,9 @@ export class HcShoppingList extends LitElement {
   }
 
   _findDuplicates(searchText) {
-    if (!searchText || searchText.length < 2) {
-      return [];
-    }
-
-    const normalizedSearch = searchText.toLowerCase().trim();
-    const duplicates = this.items.filter(item => {
-      const normalizedName = (item.name || '').toLowerCase();
-      // Coincidencia exacta o si el nombre contiene el texto de búsqueda
-      return normalizedName === normalizedSearch ||
-             normalizedName.includes(normalizedSearch) ||
-             normalizedSearch.includes(normalizedName);
-    });
-
-    return duplicates.slice(0, 3); // Máximo 3 sugerencias
+    // Matching robusto (ignora acentos, mayúsculas y espacios) para no repetir
+    // productos que ya existen con ligeras variaciones de escritura.
+    return findMatches(searchText, this.items, { threshold: 0.5, limit: 5 });
   }
 
   _getCategoryIcon(categoryId) {
@@ -3583,6 +3573,30 @@ export class HcShoppingList extends LitElement {
     if (!name || !this.userId || !this.listId) return;
 
     const isAgnostic = this.listType === 'agnostic';
+    const isCatalog = !isAgnostic && this._isRecurring;
+
+    // Si ya existe (nombre igual ignorando acentos/mayúsculas), no duplicar:
+    // aplicar la acción del contexto sobre el producto existente.
+    const existing = findExactMatch(name, this.items);
+    if (existing) {
+      const { toast } = await import('/js/toast.js');
+      if (isCatalog) {
+        if (this._shoppingItemIds.has(existing.id)) {
+          toast.info(`«${existing.name}» ya está en la compra`);
+        } else {
+          await this._toggleInShopping(existing);
+          toast.success(`«${existing.name}» ya existe: añadido a la compra`);
+        }
+      } else if (existing.checked) {
+        toast.info(`«${existing.name}» ya está marcado`);
+      } else {
+        await this._handleToggleItem({ detail: { itemId: existing.id, checked: true } });
+        toast.success(`«${existing.name}» ya existe: marcado`);
+      }
+      this._quickAddValue = '';
+      this._duplicateWarnings = [];
+      return;
+    }
 
     try {
       const itemsRef = collection(db, 'users', this.userId, 'lists', this.listId, 'items');
@@ -3622,6 +3636,15 @@ export class HcShoppingList extends LitElement {
       // Autoclasificar en segundo plano (no bloquea la UI). Solo listas de compra.
       if (!isAgnostic) {
         this._autoClassifyItem(itemDocRef, name);
+      }
+
+      // En modo catálogo, el producto nuevo entra también en la compra activa.
+      if (isCatalog) {
+        try {
+          await this._toggleInShopping({ id: itemDocRef.id, ...itemData });
+        } catch (err) {
+          console.error('Error añadiendo el nuevo producto a la compra:', err);
+        }
       }
 
       this._quickAddValue = '';
@@ -4209,7 +4232,7 @@ export class HcShoppingList extends LitElement {
             <input
               type="text"
               class="quick-add-input"
-              placeholder="${isAgnostic ? '+ Añadir item rápido...' : '+ Añadir producto rápido...'}"
+              placeholder="${isAgnostic ? 'Buscar o añadir item…' : 'Buscar o añadir producto…'}"
               .value=${this._quickAddValue || ''}
               @input=${this._handleQuickAddInput}
             />
@@ -4219,11 +4242,28 @@ export class HcShoppingList extends LitElement {
           </form>
           ${this._duplicateWarnings.length > 0 ? html`
             <div class="quick-match">
-              <div class="quick-match-title">Ya en la lista · toca para marcar/desmarcar:</div>
+              <div class="quick-match-title">
+                ${(this._isRecurring && !isAgnostic)
+                  ? 'Ya existe · toca para añadir/quitar de la compra:'
+                  : 'Ya en la lista · toca para marcar/desmarcar:'}
+              </div>
               <div class="quick-match-items">
                 ${this._duplicateWarnings.map((warn) => {
-                  // Resolver el estado actual desde la lista viva (para reflejar el toggle al instante).
+                  // Resolver el estado actual desde la lista viva (para reflejar el cambio al instante).
                   const item = this.items.find((i) => i.id === warn.id) || warn;
+                  if (this._isRecurring && !isAgnostic) {
+                    const inShopping = this._shoppingItemIds.has(item.id);
+                    return html`
+                      <button
+                        type="button"
+                        class="quick-match-item ${inShopping ? 'is-checked' : ''}"
+                        @click=${() => this._toggleInShopping(item)}
+                      >
+                        <span class="quick-match-box">${inShopping ? '−' : '+'}</span>
+                        <span class="quick-match-name">${item.name}</span>
+                      </button>
+                    `;
+                  }
                   return html`
                     <button
                       type="button"

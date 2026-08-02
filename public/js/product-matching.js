@@ -60,3 +60,36 @@ export function calculateSimilarity(str1, str2) {
 
   return 0;
 }
+
+/**
+ * Busca en una lista de items los que más se parecen a `query`, ordenados por
+ * similitud descendente. Ignora acentos, mayúsculas y espacios extra.
+ * @param {string} query
+ * @param {Array} items
+ * @param {{threshold?: number, limit?: number, nameKey?: string}} [opts]
+ * @returns {Array} subconjunto de `items` ordenado por relevancia
+ */
+export function findMatches(query, items, { threshold = 0.5, limit = 5, nameKey = 'name' } = {}) {
+  const q = normalizeProductName(query);
+  if (!q || q.length < 2 || !Array.isArray(items)) return [];
+  return items
+    .map((item) => ({ item, score: calculateSimilarity(query, item?.[nameKey] || '') }))
+    .filter((r) => r.score >= threshold)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((r) => r.item);
+}
+
+/**
+ * Devuelve el item cuyo nombre coincide EXACTAMENTE con `query` tras normalizar
+ * (mismo nombre ignorando acentos/mayúsculas/espacios), o null. Para deduplicar.
+ * @param {string} query
+ * @param {Array} items
+ * @param {string} [nameKey]
+ * @returns {Object|null}
+ */
+export function findExactMatch(query, items, nameKey = 'name') {
+  const q = normalizeProductName(query);
+  if (!q || !Array.isArray(items)) return null;
+  return items.find((item) => normalizeProductName(item?.[nameKey] || '') === q) || null;
+}
